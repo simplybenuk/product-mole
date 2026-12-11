@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://product-mole.local/schemas/insight-register-v1.schema.json",
+  "title": "Mole saved monthly insight register v1",
+  "description": "One immutable revision, stored at governance/insights/registers/<YYYY-MM>/r<N>.json. Runtime validation also checks that total equals the number of entries.",
+  "type": "object",
+  "required": ["schema_version", "kind", "status", "month", "revision", "reporting_timezone", "period_start", "period_end", "definition", "caveat", "total", "independent_sources", "studies", "entries", "excluded", "ambiguous_duplicates", "undated", "boundary_uncertain", "partial", "saved_at", "saved_by", "actor_type", "previous_revision", "previous_total", "revised_total", "added", "removed", "definition_changes", "reason"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "kind": { "const": "mole-insight-register" },
+    "status": { "const": "saved" },
+    "month": { "type": "string", "pattern": "^\\d{4}-(0[1-9]|1[0-2])$" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "reporting_timezone": { "type": "string" },
+    "period_start": { "type": "string", "format": "date-time" },
+    "period_end": { "type": "string", "format": "date-time" },
+    "definition": {
+      "type": "object",
+      "required": ["version", "counting_unit", "counting_unit_label", "inclusion", "exclusion"],
+      "properties": {
+        "version": { "type": "string" },
+        "counting_unit": { "const": "captured_insight" },
+        "counting_unit_label": { "type": "string" },
+        "inclusion": { "type": "array", "items": { "type": "string" } },
+        "exclusion": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "caveat": { "type": "string" },
+    "total": { "type": "integer", "minimum": 0 },
+    "independent_sources": { "type": "integer", "minimum": 0 },
+    "studies": { "type": "array", "items": { "type": "object", "required": ["ref", "count"], "properties": { "ref": { "type": "string" }, "count": { "type": "integer", "minimum": 1 } } } },
+    "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "excluded": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/entry" }, { "required": ["reason", "target_source_id"] }] } },
+    "ambiguous_duplicates": { "type": "array", "items": { "type": "object", "required": ["source_id", "matches"], "properties": { "source_id": { "type": "string" }, "matches": { "type": "array", "items": { "type": "string" } } } } },
+    "undated": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "boundary_uncertain": { "type": "array", "items": { "type": "string" } },
+    "partial": { "type": "boolean", "description": "True when saved with --allow-open before the month ended." },
+    "saved_at": { "type": "string", "format": "date-time" },
+    "saved_by": { "type": "string" },
+    "actor_type": { "enum": ["human", "agent"] },
+    "previous_revision": { "type": ["integer", "null"] },
+    "previous_total": { "type": ["integer", "null"] },
+    "revised_total": { "type": "integer" },
+    "added": { "type": "array", "items": { "type": "string" } },
+    "removed": { "type": "array", "items": { "type": "string" } },
+    "definition_changes": { "type": "array", "items": { "type": "object", "required": ["field", "from", "to"] } },
+    "reason": { "type": ["string", "null"] }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": ["source_id", "captured_at", "captured_date", "date_basis", "date_precision", "description", "description_status", "study", "channel", "source_record"],
+      "properties": {
+        "source_id": { "type": "string" },
+        "captured_at": { "type": ["string", "null"] },
+        "captured_date": { "type": ["string", "null"] },
+        "date_basis": { "type": "string" },
+        "date_precision": { "enum": ["instant", "day", null] },
+        "description": { "type": ["string", "null"] },
+        "description_status": { "type": "string" },
+        "study": { "type": ["string", "null"] },
+        "channel": { "type": "string" },
+        "source_record": { "type": "string" }
+      }
+    }
+  }
+}

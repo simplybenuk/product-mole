@@ -42,6 +42,10 @@ export const REQUIRED_PACKAGED_FILES = Object.freeze([
   'lib/workspace-validation.mjs',
   'mole.instance-template.yaml',
   'schemas/input-queue-v1.schema.json',
+  'schemas/insight-entry-v1.schema.json',
+  'schemas/insight-register-v1.schema.json',
+  'lib/insight-register.mjs',
+  'docs/insight-registers.md',
   'schemas/review-lifecycle-v1.schema.json',
   'templates/artifacts/product-travel-log-template.md',
   'upgrade-ownership.json'

@@ -40,6 +40,10 @@ mole privacy release <source_id> --confirm-reviewed --apply
 
 The scanner must allow the derivative. Apply registers a raw source and lifecycle record for it, preserving its source ID and original expiry. Original bytes remain private until purge. Confirmation means a person reviewed privacy, not that the insight is approved. Lifecycle acceptance remains a separate human decision. Retention extensions are not supported in this release; copy no originals into durable evidence to bypass expiry.
 
+## Insight register descriptions
+
+[Monthly insight registers](insight-registers.md) keep a one-line description of each captured insight, at most 120 characters, in `governance/insights/`. This is a deliberate exception to raw expiry: the description outlives the raw file so a saved register can still say what each insight was. It is taken from the already-cleaned capture text, or, for a registered file, from its frontmatter `summary` or first line. It is scanned again with the capture rules, and any match or uncertainty cue withholds it entirely. Study labels pass the metadata check. Registers hold no other raw text, no paths beyond the source-record link, and no hashes. As with every scan, a kept description is not a privacy certification.
+
 ## Managed archive moves
 
 Archive a privacy-eligible cleaned raw source with:
