@@ -8,6 +8,11 @@ created_from: v0.3.1
 last_upgraded_from: null
 last_upgraded_to: null
 
+# IANA timezone that decides which calendar month a capture belongs to in
+# `mole insights report`. Leave empty for UTC. Saved registers record the zone
+# they used, so changing it later needs an explicit revision.
+reporting_timezone:
+
 customisations:
   # Record important local structural changes here so future upgrades are easier.
   # Examples:
@@ -33,6 +38,7 @@ local_ownership:
     - 6-raw/
     - governance/sources/
     - governance/input-queue/
+    - governance/insights/
 
 notes: |
   Keep this file current when making local structural changes.

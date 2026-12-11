@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { createCaptureFileName, resolveCapturedBy } from '../lib/capture.mjs';
 import { createSourceId, registerSource, toWorkspaceRelativePath } from '../lib/source-registry.mjs';
 import { registerLifecycleRecord } from '../lib/review-lifecycle.mjs';
+import { normalizeStudy, recordCapturedInsight } from '../lib/insight-register.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -165,18 +166,27 @@ export async function captureNote(root, body = {}) {
   const tags = Array.isArray(body.tags) ? body.tags : [];
   const note = (body.note || '').trim();
   if (!note) return { status: 400, payload: { error: 'Note is required' } };
+  let study = null;
+  if (body.study !== undefined && body.study !== null && typeof body.study !== 'string') return { status: 400, payload: { error: 'Study must be text.' } };
+  try { study = normalizeStudy(body.study?.trim() ? body.study : null); }
+  catch (err) { return { status: 400, payload: { error: err.message } }; }
+  const { study: _study, ...captureBody } = body;
 
   const date = todayDate();
   const sourceId = createSourceId();
   const capturedAt = new Date().toISOString();
   let privacy;
+  let cleanedNote = null;
   try {
     privacy = ingestCaptureFields(root, { sourceId, now: capturedAt,
-      fields: { ...body, capturedBy: resolveCapturedBy(body.capturedBy || body.captured_by) },
-      render: (fields, quarantine) => buildUiCaptureContent({ ...fields,
-        capturedBy: quarantine ? fields.capturedBy : '[PERSON_NAME]',
-        captured_by: quarantine ? fields.captured_by : '[PERSON_NAME]'
-      }, { date, sourceId }) });
+      fields: { ...captureBody, capturedBy: resolveCapturedBy(body.capturedBy || body.captured_by) },
+      render: (fields, quarantine) => {
+        if (!quarantine) cleanedNote = fields.note;
+        return buildUiCaptureContent({ ...fields,
+          capturedBy: quarantine ? fields.capturedBy : '[PERSON_NAME]',
+          captured_by: quarantine ? fields.captured_by : '[PERSON_NAME]'
+        }, { date, sourceId });
+      } });
   } catch { return { status: 409, payload: { error: 'Privacy capture failed; inspect local policy and permissions.' } }; }
   const relPath = privacy.path;
   if (privacy.outcome === 'quarantined') return { status: 200, payload: { ok: true, source_id: sourceId, state: 'quarantined', path: relPath } };
@@ -205,6 +215,13 @@ export async function captureNote(root, body = {}) {
     };
   }
 
+  let insightWarning = null;
+  try {
+    recordCapturedInsight(root, { sourceId, capturedAt, text: cleanedNote, study, channel: 'ui' });
+  } catch {
+    insightWarning = 'Capture saved; the insight register entry needs "mole insights backfill --apply".';
+  }
+
   // The capture is saved and registered.  A lifecycle problem is reported as
   // a warning so the client does not retry and capture the note twice.
   let recordId = null;
@@ -231,7 +248,7 @@ export async function captureNote(root, body = {}) {
       record_id: recordId,
       state: recordId ? 'raw' : null,
       path: relPath,
-      ...(warning ? { warning } : {})
+      ...(warning || insightWarning ? { warning: [warning, insightWarning].filter(Boolean).join(' ') } : {})
     }
   };
 }

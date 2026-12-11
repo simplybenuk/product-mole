@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://product-mole.local/schemas/insight-entry-v1.schema.json",
+  "title": "Mole insight register entry v1",
+  "description": "One captured insight, stored at governance/insights/entries/<source_id>.json. Structural schema; runtime validation in lib/insight-register.mjs also checks that the date fields match date_precision.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "source_id", "captured_at", "captured_date", "date_basis", "date_precision", "description", "description_status", "study", "channel", "created_at", "corrections"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "source_id": { "type": "string", "pattern": "^src_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+    "captured_at": { "type": ["string", "null"], "format": "date-time", "description": "Exact capture time (UTC) when date_precision is instant." },
+    "captured_date": { "type": ["string", "null"], "format": "date", "description": "Capture day when only the day is known." },
+    "date_basis": { "enum": ["capture_command", "source_original_date", "file_metadata", "filename_date", "corrected", "unknown"] },
+    "date_precision": { "enum": ["instant", "day", null] },
+    "description": { "type": ["string", "null"], "maxLength": 120 },
+    "description_status": { "enum": ["captured", "recovered", "withheld_sensitive", "unavailable"] },
+    "study": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "object", "additionalProperties": false, "required": ["ref"], "properties": { "ref": { "type": "string", "minLength": 1, "maxLength": 80 } } }
+      ]
+    },
+    "channel": { "enum": ["cli", "ui", "quarantine_release", "registered", "migrated"] },
+    "created_at": { "type": "string", "format": "date-time", "description": "When the entry was written. Never used to assign a month." },
+    "corrections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "previous", "value", "at", "actor", "actor_type", "reason"],
+        "properties": {
+          "field": { "enum": ["captured", "study"] },
+          "previous": { "type": ["string", "null"] },
+          "value": { "type": ["string", "null"] },
+          "at": { "type": "string", "format": "date-time" },
+          "actor": { "type": "string" },
+          "actor_type": { "const": "human" },
+          "reason": { "type": "string" }
+        }
+      }
+    }
+  }
+}
