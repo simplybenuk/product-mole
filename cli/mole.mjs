@@ -24,6 +24,18 @@ import { backfillProcessedInboxMetrics } from '../lib/metrics.mjs';
 import { formatMetricsSummary, summarizeMetrics, writeMetricsSnapshot } from '../lib/metrics-summary.mjs';
 import { formatUtcTimestamp } from '../lib/capture.mjs';
 import {
+  backfillInsightEntries,
+  correctInsightEntry,
+  ensureInsightEntry,
+  normalizeStudy,
+  previewInsightRegister,
+  readSavedRevision,
+  recordCapturedInsight,
+  renderInsightRegisterMarkdown,
+  reviseInsightRegister,
+  saveInsightRegister
+} from '../lib/insight-register.mjs';
+import {
   correctSource,
   registerAttachment,
   registerSource,
@@ -112,6 +124,8 @@ const WORKSPACE_SCAFFOLD_FILES = Object.freeze([
   ['schemas/source-record-v1.schema.json', 'schemas/source-record-v1.schema.json'],
   ['schemas/review-lifecycle-v1.schema.json', 'schemas/review-lifecycle-v1.schema.json'],
   ['schemas/input-queue-v1.schema.json', 'schemas/input-queue-v1.schema.json'],
+  ['schemas/insight-entry-v1.schema.json', 'schemas/insight-entry-v1.schema.json'],
+  ['schemas/insight-register-v1.schema.json', 'schemas/insight-register-v1.schema.json'],
   ['mole.instance-template.yaml', 'mole.instance.yaml']
 ]);
 
@@ -185,6 +199,17 @@ Usage:
                                       Summarise processing activity and review-state changes (read-only).
   mole metrics snapshot               Write the summary to governance/metrics/outcomes.json for the dashboard.
   mole metrics backfill               Rebuild metrics from inbox processing receipts.
+  mole insights report --month YYYY-MM [--format json]
+                                      Preview a month's itemised insight register (read-only).
+  mole insights report --month YYYY-MM --save --actor <name> --actor-type human|agent [--allow-open]
+                                      Freeze the month as revision 1.
+  mole insights report --month YYYY-MM --revise --reason <text> --actor <name> --actor-type human
+                                      Record a new revision of a saved month.
+  mole insights report --month YYYY-MM --revision <n>
+                                      Show a saved revision.
+  mole insights backfill [--apply]    Create register entries for existing raw sources; dry-run by default.
+  mole insights correct <source_id> [--captured-at <date>] [--study <ref>] --reason <text> --actor <name> --actor-type human
+                                      Correct an entry's capture date or study.
   mole source register <path> [options]
                                       Register an existing file without changing its bytes.
   mole source resolve <source_id> [--json]
@@ -235,6 +260,8 @@ Examples:
   mole note "Support team heard onboarding confusion"
   mole signal "Trial users miss the export button"
   mole insight --stakeholder CEO "Asked whether enterprise onboarding is improving"
+  mole insight --study "2026-11 onboarding survey" "Admins could not find the invite link"
+  mole insights report --month 2026-11
   mole product-update CEO 2-weeks --format email
   mole critique idea "Improve regulated-customer onboarding"
   mole critique spec drafts/spec.md
@@ -560,7 +587,8 @@ const INSIGHT_OPTIONS = Object.freeze({
   '--interest-area': (metadata, value) => { metadata.interestAreas.push(value); },
   '--visibility': (metadata, value) => { metadata.visibility = value; },
   '--captured-by': (metadata, value) => { metadata.capturedBy = value; },
-  '--follow-up-by': (metadata, value) => { metadata.followUpBy = value; }
+  '--follow-up-by': (metadata, value) => { metadata.followUpBy = value; },
+  '--study': (metadata, value) => { metadata.study = value; }
 });
 
 function parseInsightArgs(values) {
@@ -600,15 +628,23 @@ function captureInsight(values) {
 
   try { metadata.visibility = validateVisibility(metadata.visibility || 'internal'); }
   catch { console.error('Unsupported visibility. Nothing was captured.'); process.exit(1); }
+  const { study: studyValue, ...captureMetadata } = metadata;
+  let study = null;
+  try { study = normalizeStudy(studyValue); }
+  catch (error) { console.error(`${error.message} Nothing was captured.`); process.exit(1); }
   const createdAt = nowUtc();
   const sourceId = createSourceId();
   let privacy;
+  let cleanedText = null;
   try {
     privacy = ingestCaptureFields(cwd, { sourceId, now: createdAt,
-      fields: { text, ...metadata, capturedBy: resolveCapturedBy(metadata.capturedBy) },
-      render: (fields, quarantine) => buildInsightCaptureContent(fields.text, {
-        ...fields, sourceId, createdAt, capturedBy: quarantine ? fields.capturedBy : '[PERSON_NAME]'
-      }) });
+      fields: { text, ...captureMetadata, capturedBy: resolveCapturedBy(captureMetadata.capturedBy) },
+      render: (fields, quarantine) => {
+        if (!quarantine) cleanedText = fields.text;
+        return buildInsightCaptureContent(fields.text, {
+          ...fields, sourceId, createdAt, capturedBy: quarantine ? fields.capturedBy : '[PERSON_NAME]'
+        });
+      } });
   } catch {
     console.error('Privacy capture failed; inspect local policy and permissions.');
     process.exit(1);
@@ -637,6 +673,13 @@ function captureInsight(values) {
     process.exit(1);
   }
 
+  let insightWarning = null;
+  try {
+    recordCapturedInsight(cwd, { sourceId, capturedAt: createdAt, text: cleanedText, study, channel: 'cli' });
+  } catch (err) {
+    insightWarning = `The insight register entry was not written: ${err.message}`;
+  }
+
   // The capture is saved and registered at this point.  A lifecycle problem
   // must not make it look failed, or a retry would capture the note twice.
   let recordId = null;
@@ -656,6 +699,11 @@ function captureInsight(values) {
 
   console.log(`Captured insight: ${target}`);
   console.log(`Source ID: ${sourceId}`);
+  if (study) console.log(`Study: ${study.ref}`);
+  if (insightWarning) {
+    console.error(`Warning: ${insightWarning}`);
+    console.error('Do not capture it again. When the problem is fixed, run: mole insights backfill --apply');
+  }
   if (recordId) {
     console.log(`Lifecycle record: ${recordId} (raw)`);
   } else {
@@ -1063,6 +1111,7 @@ function runSourceCommand(action, values = []) {
       const result = options.parentSourceId
         ? registerAttachment(cwd, options.parentSourceId, sourcePath, options)
         : registerSource(cwd, { ...options, path: sourcePath });
+      if (!options.parentSourceId) recordInsightEntryOrWarn(result.source_id);
       if (!options.json) console.log('Registered source.');
       printSourceResult(result, options);
       return;
@@ -1363,6 +1412,7 @@ function runLifecycleCommand(action, values = []) {
         actor: apply ? requireLifecycleOption(parsed.options, '--actor') : undefined,
         actorType: apply ? requireLifecycleOption(parsed.options, '--actor-type') : undefined
       });
+      for (const item of result.registered) recordInsightEntryOrWarn(item.source_id);
       emit(result, () => {
         console.log(`Mole lifecycle migration ${apply ? 'apply' : 'dry-run'}.`);
         console.log(`Files scanned: ${result.scanned}`);
@@ -2154,6 +2204,122 @@ function printDashboardRefresh(dashboard) {
   }
 }
 
+// A newly registered raw source gets its insight register entry while its
+// file still exists, so a later purge cannot lose its date or description.
+function recordInsightEntryOrWarn(sourceId) {
+  if (!sourceId) return;
+  try {
+    ensureInsightEntry(cwd, sourceId);
+  } catch (error) {
+    console.error(`Warning: the insight register entry for ${sourceId} was not written (${error.message}). Run "mole insights backfill --apply" when this is fixed.`);
+  }
+}
+
+const INSIGHTS_USAGE = 'Usage: mole insights report --month YYYY-MM [--save | --revise --reason <text> | --revision <n>] [--actor <name> --actor-type <type>] [--allow-open] [--format json] | mole insights backfill [--apply] | mole insights correct <source_id> [--captured-at <date>] [--study <ref>] --reason <text> --actor <name> --actor-type human';
+
+function printInsightDrift(drift, month) {
+  if (!drift.has_drift) {
+    console.log(`\nNo changes since revision ${drift.saved_revision}.`);
+    return;
+  }
+  console.log(`\nSince revision ${drift.saved_revision} was saved (total ${drift.saved_total}), the live count is ${drift.current_total}.`);
+  if (drift.added.length) console.log(`Would add: ${drift.added.join(', ')}`);
+  if (drift.removed.length) console.log(`Would remove: ${drift.removed.join(', ')}`);
+  for (const change of drift.definition_changes) console.log(`Definition change: ${change.field} ${change.from} -> ${change.to}`);
+  console.log(`Record these with: mole insights report --month ${month} --revise --reason "<why>" --actor "<name>" --actor-type human`);
+}
+
+function runInsightsCommand(action, values = []) {
+  let format = guessLifecycleFormat(values);
+  try {
+    if (action === 'report') {
+      const parsed = parseLifecycleValues(values, {
+        scalars: ['--month', '--reason', '--actor', '--actor-type', '--revision'],
+        booleans: ['--save', '--revise', '--allow-open']
+      });
+      format = parsed.format;
+      const o = parsed.options;
+      const month = requireLifecycleOption(o, '--month');
+      const modes = ['--save', '--revise', '--revision'].filter((name) => o[name] !== undefined);
+      if (modes.length > 1) throw new UsageError(`Use only one of ${modes.join(', ')}.`);
+      if (o['--revision'] !== undefined) {
+        if (!/^[1-9]\d*$/.test(o['--revision'])) throw new UsageError('--revision must be a whole number from 1.');
+        const saved = readSavedRevision(cwd, month, Number(o['--revision']));
+        if (format === 'json') console.log(JSON.stringify(saved, null, 2));
+        else process.stdout.write(renderInsightRegisterMarkdown(saved));
+        return;
+      }
+      if (o['--save'] || o['--revise']) {
+        const options = { month, actor: requireLifecycleOption(o, '--actor'), actorType: requireLifecycleOption(o, '--actor-type'), allowOpen: o['--allow-open'] === true };
+        const saved = o['--save']
+          ? saveInsightRegister(cwd, options)
+          : reviseInsightRegister(cwd, { ...options, reason: requireLifecycleOption(o, '--reason') });
+        if (format === 'json') {
+          console.log(JSON.stringify(saved, null, 2));
+        } else {
+          process.stdout.write(renderInsightRegisterMarkdown(saved));
+          console.log(`\nSaved revision ${saved.revision} to governance/insights/registers/${month}/r${saved.revision}.md (and .json, current.md).`);
+        }
+        return;
+      }
+      if (o['--reason'] || o['--actor'] || o['--actor-type'] || o['--allow-open']) throw new UsageError('--reason, --actor, --actor-type and --allow-open are used only with --save or --revise.');
+      const preview = previewInsightRegister(cwd, { month });
+      if (format === 'json') {
+        console.log(JSON.stringify(preview, null, 2));
+        return;
+      }
+      process.stdout.write(renderInsightRegisterMarkdown(preview));
+      if (preview.status === 'saved') printInsightDrift(preview.drift, month);
+      else if (preview.derived_entries.length) console.log(`\n${preview.derived_entries.length} of these sources have no stored entry yet. Run "mole insights backfill --apply" to fix their dates before the files are purged.`);
+      return;
+    }
+
+    if (action === 'backfill') {
+      const parsed = parseLifecycleValues(values, { booleans: ['--apply'] });
+      format = parsed.format;
+      const result = backfillInsightEntries(cwd, { apply: parsed.options['--apply'] === true });
+      if (format === 'json') {
+        console.log(JSON.stringify(result, null, 2));
+        return;
+      }
+      console.log(`Mole insights backfill ${result.apply ? 'apply' : 'dry-run'}.`);
+      console.log(`Insight sources without an entry: ${result.missing}`);
+      for (const [basis, count] of Object.entries(result.by_date_basis)) console.log(`- ${basis.replaceAll('_', ' ')}: ${count}`);
+      if (result.undated.length) console.log(`Undated (no capture date found): ${result.undated.join(', ')}`);
+      if (result.apply) console.log(`Entries written: ${result.created.length}`);
+      else if (result.missing) console.log('Nothing was written. Rerun with --apply to write these entries.');
+      for (const item of result.invalid_entries) console.log(`Invalid entry ${item.path}: ${item.error}`);
+      return;
+    }
+
+    if (action === 'correct') {
+      const parsed = parseLifecycleValues(values, {
+        positionals: 1,
+        scalars: ['--captured-at', '--study', '--reason', '--actor', '--actor-type']
+      });
+      format = parsed.format;
+      const o = parsed.options;
+      if (!parsed.positionals[0]) throw new UsageError('A source ID is required.');
+      const entry = correctInsightEntry(cwd, parsed.positionals[0], {
+        capturedAt: o['--captured-at'], study: o['--study'], reason: requireLifecycleOption(o, '--reason'),
+        actor: requireLifecycleOption(o, '--actor'), actorType: requireLifecycleOption(o, '--actor-type')
+      });
+      if (format === 'json') console.log(JSON.stringify(entry, null, 2));
+      else console.log(`Corrected ${entry.source_id}: captured ${entry.captured_at ?? entry.captured_date ?? 'unknown'}, study ${entry.study?.ref ?? 'none'}. A saved month changes only through --revise.`);
+      return;
+    }
+
+    throw new UsageError(INSIGHTS_USAGE);
+  } catch (error) {
+    const usage = error instanceof UsageError;
+    const code = usage ? 'INVALID_ARGUMENT' : error.code || 'WORKSPACE_STATE_INVALID';
+    if (format === 'json') console.log(JSON.stringify({ ok: false, error: { code, message: error.message } }, null, 2));
+    console.error(usage ? `Invalid arguments: ${error.message}` : `Refused: ${error.message}`);
+    const brokenState = !usage && (error.name !== 'InsightRegisterError' || ['INSIGHT_ENTRY_INVALID', 'INSIGHT_FILE_INVALID', 'INSIGHT_REGISTER_INVALID', 'INSIGHT_PATH_LINK'].includes(code));
+    process.exitCode = brokenState ? 2 : 1;
+  }
+}
+
 function runMetricsCommand(action, values = []) {
   // Bare "mole metrics", or one that starts with an option, is the summary.
   const isSummary = action === undefined || action === 'summary' || String(action).startsWith('--');
@@ -2475,6 +2641,7 @@ if (isDirectRun) {
           : subcommand === 'scan' ? scanRaw(cwd, options)
           : subcommand === 'release' ? reviewQuarantine(cwd, rest.find(v => v.startsWith('src_')), options) : null;
         if (!result) throw new Error();
+        if (subcommand === 'release' && result.applied) recordInsightEntryOrWarn(result.source_id);
         console.log(JSON.stringify(result, null, 2));
         if (result.recovery_required || result.items?.some(i => i.status === 'deletion_failed')) process.exitCode = 1;
       } catch { console.error('Privacy operation failed; check policy, claims and recovery state.'); process.exitCode = 1; }
@@ -2485,6 +2652,9 @@ if (isDirectRun) {
       break;
     case 'metrics':
       runMetricsCommand(subcommand, rest);
+      break;
+    case 'insights':
+      runInsightsCommand(subcommand, rest);
       break;
     case 'source':
       runSourceCommand(subcommand, rest);

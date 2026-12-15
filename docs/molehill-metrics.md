@@ -20,6 +20,12 @@ mole metrics backfill         # rebuild processed-item history from receipts
 Product analytics, such as usage or conversion, are evidence about the
 product. They are not part of these metrics.
 
+For a calendar-month count of captured insights with a saved, itemised list
+behind it, use [monthly insight registers](insight-registers.md)
+(`mole insights report`). `captured_inputs` here is dated by registration time
+and counts every raw registration; a register is dated by original capture
+time, groups findings by study, and excludes duplicates.
+
 ## Categories
 
 | Category | Group | What is counted | Time of the event |

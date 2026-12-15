@@ -7,6 +7,13 @@ The format is loosely based on Keep a Changelog and uses lightweight SemVer.
 ## [Unreleased]
 
 ### Added
+- Monthly insight registers: `mole insights report` lists the insights captured
+  in a calendar month, dated by original capture time in a configurable
+  `reporting_timezone`, with study grouping, duplicate exclusions, undated and
+  ambiguous items listed, and saved revisions that keep earlier figures.
+  `mole insight --study` and the UI Study field group findings from one
+  exercise. `mole insights backfill` and `mole insights correct` handle legacy
+  sources. (#75)
 - Versioned change intent and outcome records with stable IDs, field provenance,
   explicit gaps, and separate delivery and outcome-review status.
 - Raw capture redaction, quarantine, explicit short-retention purge, managed

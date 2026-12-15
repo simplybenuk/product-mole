@@ -30,6 +30,7 @@ form.addEventListener('submit', async (e) => {
     capturedBy: fd.get('capturedBy'),
     channel: fd.get('channel'),
     confidence: fd.get('confidence'),
+    ...(fd.get('study') ? { study: fd.get('study') } : {}),
     tags: String(fd.get('tags') || '').split(',').map(s => s.trim()).filter(Boolean),
     note: fd.get('note'),
   };
