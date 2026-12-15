@@ -6,7 +6,7 @@ The format is loosely based on Keep a Changelog and uses lightweight SemVer.
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-10-29
+## [0.4.0] - 2026-12-15
 
 ### Added
 - Monthly insight registers: `mole insights report` lists the insights captured
